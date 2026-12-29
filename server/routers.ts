@@ -46,7 +46,7 @@ export const appRouter = router({
     analyze: publicProcedure.input(z.object({ id: z.string() })).mutation(({ input }) => {
       const payment = getPayment(input.id);
       if (!payment) throw new Error("Payment not found");
-      return { payment, decision: evaluateFailure(payment.failureCode) };
+      return { payment, decision: evaluateFailure(payment.failureCode, listRules()) };
     }),
     create: publicProcedure.input(paymentInput).mutation(({ input }) => createPayment(input)),
     retry: publicProcedure.input(z.object({ id: z.string() })).mutation(({ input }) => retryPayment(input.id)),

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createPayment, createTemplate, evaluateFailure, getAnalytics, getPayment, getRecoveryTimeline, listPayments, listTemplates, resetDemoData, retryPayment } from "./recoverai";
+import { addRule, createPayment, createTemplate, evaluateFailure, generateMessage, getAnalytics, getPayment, getRecoveryTimeline, listPayments, listRules, listTemplates, resetDemoData, retryPayment, updateRule } from "./recoverai";
+import { appRouter } from "./routers";
+import type { TrpcContext } from "./_core/context";
 
 describe("RecoverAI deterministic rule engine", () => {
   it("maps network failures to immediate retry with priority 95", () => {
@@ -67,5 +69,49 @@ describe("RecoverAI deterministic rule engine", () => {
     expect(result).toEqual({ payments: 24, templates: 2 });
     expect(listPayments()).toHaveLength(24);
     expect(listTemplates()).toHaveLength(2);
+  });
+
+  it("falls back to human review when a matching rule is disabled", () => {
+    const customRules = listRules().map(rule =>
+      rule.failureCode === "NETWORK_ERROR" ? { ...rule, enabled: false } : rule
+    );
+    expect(evaluateFailure("NETWORK_ERROR", customRules)).toMatchObject({
+      matchedRule: "r-unknown",
+      action: "HUMAN_REVIEW",
+    });
+  });
+
+  it("never lets message generation change the payment decision or status", async () => {
+    const payment = createPayment({ customerName: "Guardrail Customer", amount: 1500, paymentMethod: "Visa ending 1111", failureCode: "CARD_EXPIRED" });
+    const { message, decision } = await generateMessage(payment.id, "Friendly", "English");
+    expect(message.message).toContain("Guardrail");
+    expect(decision.action).toBe("UPDATE_PAYMENT_METHOD");
+    expect(getPayment(payment.id)).toMatchObject({
+      recommendedAction: "UPDATE_PAYMENT_METHOD",
+      priorityScore: 10,
+      status: "PENDING",
+      retryCount: 0,
+    });
+  });
+
+  it("uses current store rules in payments.analyze", async () => {
+    resetDemoData();
+    const payment = createPayment({ customerName: "Rule Test", amount: 900, paymentMethod: "Visa ending 2222", failureCode: "NETWORK_ERROR" });
+    updateRule("r-network", { priority: 88, action: "RETRY_LATER" });
+    const ctx = { user: null, req: { protocol: "http", headers: {} }, res: { clearCookie: () => {} } } as unknown as TrpcContext;
+    const caller = appRouter.createCaller(ctx);
+    const analysis = await caller.payments.analyze({ id: payment.id });
+    expect(analysis.decision).toMatchObject({ action: "RETRY_LATER", priority: 88 });
+    resetDemoData();
+  });
+
+  it("records a failed retry when priority is below 90", () => {
+    const rule = addRule({ failureCode: "TEMP_HOLD", condition: "failure_code == TEMP_HOLD", category: "Recoverable Later", action: "RETRY_LATER", priority: 60, reason: "Temporary hold.", enabled: true });
+    expect(rule.aiUsed).toBe(false);
+    const payment = createPayment({ customerName: "Low Priority Retry", amount: 1200, paymentMethod: "Visa ending 3333", failureCode: "TEMP_HOLD" });
+    const result = retryPayment(payment.id);
+    expect(result.success).toBe(false);
+    expect(result.payment.status).toBe("FAILED_AGAIN");
+    resetDemoData();
   });
 });

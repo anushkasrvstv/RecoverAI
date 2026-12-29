@@ -72,6 +72,8 @@ export type MessageTemplate = {
 
 const now = () => new Date().toISOString();
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+let idSequence = 0;
+const nextUniqueId = (prefix: string) => `${prefix}-${Date.now()}-${++idSequence}`;
 
 export const DEFAULT_RULES: RuleDefinition[] = [
   { id: "r-network", failureCode: "NETWORK_ERROR", condition: "failure_code == NETWORK_ERROR", category: "Recoverable", action: "RETRY_NOW", priority: 95, reason: "Temporary network failure. The payment method is still valid, so an immediate retry is recommended.", enabled: true, aiUsed: false },
@@ -194,7 +196,7 @@ export function listTemplates() { return [...store.templates].sort((a, b) => b.u
 
 export function createTemplate(input: Omit<MessageTemplate, "id" | "createdAt" | "updatedAt">) {
   const timestamp = now();
-  const template = { ...input, id: `tpl-${Date.now()}`, createdAt: timestamp, updatedAt: timestamp };
+  const template = { ...input, id: nextUniqueId("tpl"), createdAt: timestamp, updatedAt: timestamp };
   store.templates.unshift(template);
   return template;
 }
@@ -207,7 +209,7 @@ export function updateTemplate(id: string, patch: Partial<Omit<MessageTemplate, 
 }
 
 export function addRule(input: Omit<RuleDefinition, "id" | "aiUsed">) {
-  const rule = { ...input, id: `r-custom-${Date.now()}`, aiUsed: false };
+  const rule = { ...input, id: nextUniqueId("r-custom"), aiUsed: false };
   store.rules.push(rule);
   return rule;
 }
@@ -249,7 +251,7 @@ export function retryPayment(id: string) {
   const success = payment.priorityScore >= 90 && payment.retryCount === 1;
   payment.status = success ? "RECOVERED" : "FAILED_AGAIN";
   store.attempts.push({ id: `attempt-${payment.id}-${payment.retryCount}`, paymentId: id, attemptNumber: payment.retryCount, kind: "RETRY", outcome: success ? "RECOVERED" : "FAILED_AGAIN", details: success ? `Retry ${payment.retryCount} succeeded in the demo simulation.` : `Retry ${payment.retryCount} failed again.`, timestamp: now() });
-  store.audit.push({ id: `a-${Date.now()}`, paymentId: id, event: success ? "Payment recovered (demo)" : "Retry failed again (demo)", details: success ? `₹${payment.amount.toLocaleString("en-IN")} recovered on retry ${payment.retryCount}.` : `Payment failed again. Retry count: ${payment.retryCount}.`, aiUsed: false, timestamp: now() });
+  store.audit.push({ id: nextUniqueId("a"), paymentId: id, event: success ? "Payment recovered (demo)" : "Retry failed again (demo)", details: success ? `₹${payment.amount.toLocaleString("en-IN")} recovered on retry ${payment.retryCount}.` : `Payment failed again. Retry count: ${payment.retryCount}.`, aiUsed: false, timestamp: now() });
   return { payment: { ...payment }, success };
 }
 
@@ -281,9 +283,9 @@ export async function generateMessage(id: string, tone: string, language: string
   } catch {
     // The rule engine remains fully operational if the optional communication layer is unavailable.
   }
-  const result: GeneratedMessage = { id: `m-${Date.now()}`, paymentId: id, customer: payment.customerName, message, tone, language, createdAt: now(), status: "Generated" };
+  const result: GeneratedMessage = { id: nextUniqueId("m"), paymentId: id, customer: payment.customerName, message, tone, language, createdAt: now(), status: "Generated" };
   store.messages.unshift(result);
-  store.audit.push({ id: `a-${Date.now()}`, paymentId: id, event: "Recovery message generated", details: "Purpose: Customer communication\nThe deterministic decision was passed to the AI message layer.", aiUsed: true, timestamp: now() });
+  store.audit.push({ id: nextUniqueId("a"), paymentId: id, event: "Recovery message generated", details: "Purpose: Customer communication\nThe deterministic decision was passed to the AI message layer.", aiUsed: true, timestamp: now() });
   return { message: result, decision };
 }
 
