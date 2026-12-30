@@ -4,7 +4,11 @@ RecoverAI is an explainable payment-recovery operations workspace: deterministic
 
 ## Live Demo
 
-> Deployment pending — connect a hosting provider (e.g. Railway or Render) to publish the live URL here.
+https://recoverai-c9qf.onrender.com/
+
+> Hosted on Render's free tier — the first request after idle sleep may take ~30–60 seconds to wake up. All payment actions run in **Demo Mode** (no real cards or payment processing).
+>
+> **Demo login:** `arjun@recoverai.demo` / `RecoverAI2026!` (or click **Sign in with Demo Account**, or create your own account).
 
 ## Screenshots
 

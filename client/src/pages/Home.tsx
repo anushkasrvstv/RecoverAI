@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { AuthScreen } from "@/components/AuthScreen";
 import {
   Activity,
   AlertTriangle,
@@ -162,6 +164,7 @@ function ActionBadge({ action }: { action: string }) {
 }
 
 export default function Home() {
+  const { user, loading: authLoading, isAuthenticated, logout } = useAuth();
   const [activePage, setActivePage] = useState<PageKey>("overview");
   const [selectedPayment, setSelectedPayment] = useState<Payment | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -172,14 +175,14 @@ export default function Home() {
   const [filter, setFilter] = useState("ALL");
   const [pageNumber, setPageNumber] = useState(1);
 
-  const paymentsQuery = trpc.payments.list.useQuery(undefined, { refetchOnWindowFocus: false });
-  const analyticsQuery = trpc.analytics.useQuery(undefined, { refetchOnWindowFocus: false });
-  const rulesQuery = trpc.rules.list.useQuery(undefined, { refetchOnWindowFocus: false });
-  const messagesQuery = trpc.messages.list.useQuery(undefined, { refetchOnWindowFocus: false });
-  const templatesQuery = trpc.messages.templates.useQuery(undefined, { refetchOnWindowFocus: false });
-  const auditQuery = trpc.payments.audit.useQuery(selectedPayment ? { id: selectedPayment.id } : undefined, { enabled: Boolean(selectedPayment) });
-  const auditAllQuery = trpc.payments.audit.useQuery(undefined, { refetchOnWindowFocus: false });
-  const timelineQuery = trpc.payments.timeline.useQuery({ id: selectedPayment?.id ?? "" }, { enabled: Boolean(selectedPayment) });
+  const paymentsQuery = trpc.payments.list.useQuery(undefined, { enabled: isAuthenticated, refetchOnWindowFocus: false });
+  const analyticsQuery = trpc.analytics.useQuery(undefined, { enabled: isAuthenticated, refetchOnWindowFocus: false });
+  const rulesQuery = trpc.rules.list.useQuery(undefined, { enabled: isAuthenticated, refetchOnWindowFocus: false });
+  const messagesQuery = trpc.messages.list.useQuery(undefined, { enabled: isAuthenticated, refetchOnWindowFocus: false });
+  const templatesQuery = trpc.messages.templates.useQuery(undefined, { enabled: isAuthenticated, refetchOnWindowFocus: false });
+  const auditQuery = trpc.payments.audit.useQuery(selectedPayment ? { id: selectedPayment.id } : undefined, { enabled: isAuthenticated && Boolean(selectedPayment) });
+  const auditAllQuery = trpc.payments.audit.useQuery(undefined, { enabled: isAuthenticated, refetchOnWindowFocus: false });
+  const timelineQuery = trpc.payments.timeline.useQuery({ id: selectedPayment?.id ?? "" }, { enabled: isAuthenticated && Boolean(selectedPayment) });
   const utils = trpc.useUtils();
   const [generatedPreview, setGeneratedPreview] = useState<string>("");
   const retryMutation = trpc.payments.retry.useMutation({ onSuccess: ({ payment, success }) => { setSelectedPayment(payment as Payment); void utils.payments.list.invalidate(); void utils.analytics.invalidate(); void utils.payments.timeline.invalidate({ id: payment.id }); void utils.payments.audit.invalidate(); toast.success(success ? `${formatINR(payment.amount)} recovered in demo simulation` : "Payment failed again — retry count increased"); }, onError: () => toast.error("Could not simulate retry") });
@@ -208,6 +211,29 @@ export default function Home() {
 
   const navigate = (page: PageKey) => { setActivePage(page); setSelectedPayment(null); setMobileOpen(false); setShowLanding(false); };
 
+  const displayName = user?.name?.trim() || user?.email || "RecoverAI User";
+  const displayFirstName = displayName.split(" ")[0];
+  const displayInitials = displayName
+    .split(/\s+/)
+    .map(part => part[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase() || "RA";
+  const displayRole = user?.role === "admin" ? "Administrator" : "Member";
+
+  if (authLoading) {
+    return (
+      <div className="auth-loading">
+        <RefreshCw className="spin" size={18} />
+        <span>Checking session...</span>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <AuthScreen onAuthenticated={() => setActivePage("overview")} />;
+  }
+
   if (showLanding) return <LandingPage onOpen={() => { setShowLanding(false); setActivePage("overview"); }} />;
 
   return (
@@ -226,22 +252,22 @@ export default function Home() {
         <div className="sidebar-bottom">
           <button className={`nav-item ${activePage === "settings" ? "active" : ""}`} onClick={() => navigate("settings")}><Settings size={17} /><span>Settings</span></button>
           <div className="demo-card"><div className="demo-dot" /><div><strong>Demo Mode</strong><small>No real payments</small></div><button aria-label="Demo mode info"><CircleHelp size={15} /></button></div>
-          <div className="user-mini"><div className="avatar">AS</div><div><strong>Arjun Sethi</strong><small>Administrator</small></div><MoreHorizontal size={17} className="muted-icon" /></div>
+          <div className="user-mini"><div className="avatar">{displayInitials}</div><div className="user-mini-meta"><strong>{displayName}</strong><small>{displayRole}</small></div><button className="signout-btn" title="Sign out" aria-label="Sign out" onClick={() => void logout().then(() => toast.success("Signed out"))}><LogOut size={16} /></button></div>
         </div>
       </aside>
       <main className="main-area">
-        <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setMobileOpen(true)}><Menu size={20} /></button><div className="breadcrumb"><span>Workspace</span><ChevronRight size={14} /><strong>{selectedPayment ? `Payment #${selectedPayment.id}` : navItems.find(item => item.key === activePage)?.label}</strong></div></div><div className="topbar-actions"><div className="demo-pill"><span /> Demo Simulation</div><button className="icon-button"><Bell size={18} /><i /></button><div className="topbar-avatar">AS</div></div></header>
+        <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setMobileOpen(true)}><Menu size={20} /></button><div className="breadcrumb"><span>Workspace</span><ChevronRight size={14} /><strong>{selectedPayment ? `Payment #${selectedPayment.id}` : navItems.find(item => item.key === activePage)?.label}</strong></div></div><div className="topbar-actions"><div className="demo-pill"><span /> Demo Simulation</div><button className="icon-button" aria-label="Notifications"><Bell size={18} /><i /></button><div className="topbar-avatar" title={`${displayName} (${user?.email ?? ""})`}>{displayInitials}</div></div></header>
         <div className="content-wrap">
           <div className="global-disclaimer"><ShieldCheck size={15} /><span><strong>Rules decide what happens.</strong> AI decides how to communicate it.</span><span className="disclaimer-divider" /> <span>All payment actions are simulated.</span></div>
           {selectedPayment ? <PaymentDetail key={selectedPayment.id} payment={selectedPayment} rules={rules} audits={allAudit} timeline={recoveryTimeline} templates={templates} generatedMessage={generatedPreview || messages.find(m => m.paymentId === selectedPayment.id)?.message || ""} onBack={() => { setSelectedPayment(null); setGeneratedPreview(""); }} onRetry={() => retryMutation.mutate({ id: selectedPayment.id })} retrying={retryMutation.isPending} onGenerate={(tone, language, templateId) => messageMutation.mutate({ id: selectedPayment.id, tone, language, templateId })} generating={messageMutation.isPending} /> : <>
-            {activePage === "overview" && <Overview analytics={analytics} payments={payments} onNavigate={navigate} onOpenPayment={payment => { setGeneratedPreview(""); setSelectedPayment(payment); }} onOpenSimulator={() => setShowSimulator(true)} />}
+            {activePage === "overview" && <Overview firstName={displayFirstName} analytics={analytics} payments={payments} onNavigate={navigate} onOpenPayment={payment => { setGeneratedPreview(""); setSelectedPayment(payment); }} onOpenSimulator={() => setShowSimulator(true)} />}
             {activePage === "payments" && <PaymentsPage payments={visiblePayments} total={filteredPayments.length} query={query} setQuery={value => { setQuery(value); setPageNumber(1); }} filter={filter} setFilter={value => { setFilter(value); setPageNumber(1); }} pageNumber={pageNumber} setPageNumber={setPageNumber} onOpen={payment => { setGeneratedPreview(""); setSelectedPayment(payment); }} onExport={() => downloadCsv("recoverai-failed-payments.csv", payments.map(payment => ({ payment_id: payment.id, customer: payment.customerName, amount_inr: payment.amount, failure_reason: payment.failureReason, failure_code: payment.failureCode, category: payment.category, recovery_priority: payment.priorityScore, recommended_action: actionLabel(payment.recommendedAction), status: payment.status, created_at: payment.createdAt })))} />}
             {activePage === "queue" && <QueuePage payments={payments} rules={rules} onOpen={payment => { setGeneratedPreview(""); setSelectedPayment(payment); }} />}
             {activePage === "rules" && <RulesPage rules={rules} onToggle={rule => ruleUpdateMutation.mutate({ id: rule.id, patch: { enabled: !rule.enabled } })} onEdit={rule => ruleUpdateMutation.mutate({ id: rule.id, patch: { priority: rule.priority === 0 ? 10 : Math.max(0, rule.priority - 5) } })} onAdd={() => ruleCreateMutation.mutate({ failureCode: "NEW_FAILURE", condition: "failure_code == NEW_FAILURE", category: "Uncertain", action: "HUMAN_REVIEW", priority: 25, reason: "Custom demo rule routes unknown cases to human review.", enabled: true })} />}
             {activePage === "messages" && <MessagesPage messages={messages} templates={templates} onOpen={paymentId => { const payment = payments.find(item => item.id === paymentId); if (payment) { setGeneratedPreview(""); setSelectedPayment(payment); } }} onNewTemplate={() => setShowTemplateModal(true)} onToggleTemplate={template => templateUpdateMutation.mutate({ id: template.id, patch: { enabled: !template.enabled } })} />}
             {activePage === "analytics" && <AnalyticsPage analytics={analytics} />}
             {activePage === "audit" && <AuditPage audits={allAuditRows} payments={payments} onOpen={payment => { setGeneratedPreview(""); setSelectedPayment(payment); }} onExport={() => downloadCsv("recoverai-audit-log.csv", allAuditRows.map(item => ({ timestamp: item.timestamp, payment_id: item.paymentId, event: item.event, details: item.details, ai_used: item.aiUsed ? "Yes" : "No" })))} />}
-            {activePage === "settings" && <SettingsPage onLanding={() => setShowLanding(true)} onReset={() => { if (window.confirm("Reset all demo payments, rules, messages, and audit history?")) resetMutation.mutate(); }} resetting={resetMutation.isPending} />}
+            {activePage === "settings" && <SettingsPage userEmail={user?.email ?? ""} onSignOut={() => void logout().then(() => toast.success("Signed out"))} onLanding={() => setShowLanding(true)} onReset={() => { if (window.confirm("Reset all demo payments, rules, messages, and audit history?")) resetMutation.mutate(); }} resetting={resetMutation.isPending} />}
           </>}
         </div>
       </main>
@@ -255,10 +281,10 @@ function PageHeader({ eyebrow, title, description, action }: { eyebrow?: string;
   return <div className="page-header"><div><div className="eyebrow">{eyebrow ?? "PAYMENT OPERATIONS"}</div><h1>{title}</h1><p>{description}</p></div>{action && <div className="header-action">{action}</div>}</div>;
 }
 
-function Overview({ analytics, payments, onNavigate, onOpenPayment, onOpenSimulator }: { analytics: any; payments: Payment[]; onNavigate: (page: PageKey) => void; onOpenPayment: (payment: Payment) => void; onOpenSimulator: () => void }) {
+function Overview({ firstName, analytics, payments, onNavigate, onOpenPayment, onOpenSimulator }: { firstName: string; analytics: any; payments: Payment[]; onNavigate: (page: PageKey) => void; onOpenPayment: (payment: Payment) => void; onOpenSimulator: () => void }) {
   const topPayments = payments.slice(0, 5);
   return <div>
-    <PageHeader eyebrow="OVERVIEW" title="Good afternoon, Arjun" description="Here's what is happening across your failed payment recovery operations today." action={<button className="primary-button" onClick={onOpenSimulator}><Plus size={16} /> Simulate Failure</button>} />
+    <PageHeader eyebrow="OVERVIEW" title={`Good afternoon, ${firstName}`} description="Here's what is happening across your failed payment recovery operations today." action={<button className="primary-button" onClick={onOpenSimulator}><Plus size={16} /> Simulate Failure</button>} />
     <div className="hero-principle"><div className="principle-icon"><ShieldCheck size={22} /></div><div><strong>Explainable recovery, by design.</strong><p>Every recovery decision is deterministic, traceable, and separate from the AI communication layer.</p></div><div className="principle-chain"><span>FAILED PAYMENT</span><ChevronRight size={14} /><span className="blue">RULE ENGINE</span><ChevronRight size={14} /><span className="green">ACTION</span><ChevronRight size={14} /><span className="purple">AI MESSAGE</span></div></div>
     <div className="kpi-grid">
       <KpiCard label="Failed Payments" value={analytics?.total ?? payments.length} trend="classified in queue" icon={<ClipboardList size={18} />} tone="blue" />
@@ -326,7 +352,7 @@ function AuditPage({ audits, payments, onOpen, onExport }: { audits: Audit[]; pa
   return <div><PageHeader eyebrow="GOVERNANCE / AUDIT" title="Audit log" description="A chronological record of every rule decision and communication event." action={<button className="secondary-button" onClick={onExport}><FileCheck2 size={16} /> Export CSV</button>} /><div className="audit-callout"><ShieldCheck size={20} /><div><strong>Auditable by default</strong><p>Financial recovery decisions are recorded with the matched rule. AI use is separately labeled for communication events.</p></div><div className="audit-stat"><strong>{audits.length}</strong><span>recorded events</span></div></div><div className="audit-list">{rows.map(item => { const payment = payments.find(p => p.id === item.paymentId); const dateLabel = new Date(item.timestamp).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }); return <div className="audit-day" key={item.id}><div className="audit-time"><span>{dateLabel}</span><small>{formatDate(item.timestamp)}</small></div><div className="audit-line"><div className={`audit-node ${item.aiUsed ? "message" : "rule"}`}>{item.aiUsed ? <Sparkles size={14} /> : <ShieldCheck size={14} />}</div><div className="audit-event"><div className="audit-event-head"><strong>{item.event} · <span className="mono">{item.paymentId}</span></strong><StatusBadge tone={item.aiUsed ? "purple" : "blue"}>AI used: {item.aiUsed ? "Yes" : "No"}</StatusBadge></div><p>{item.details.replaceAll("\n", " · ")}</p>{payment && <button className="inline-link" onClick={() => onOpen(payment)}>View payment <ChevronRight size={14} /></button>}</div></div></div>; })}</div></div>;
 }
 
-function SettingsPage({ onLanding, onReset, resetting }: { onLanding: () => void; onReset: () => void; resetting: boolean }) { return <div><PageHeader eyebrow="WORKSPACE / SETTINGS" title="Settings" description="Configure the demo workspace and review the safety boundaries." /><div className="settings-grid"><div className="panel settings-card"><div className="settings-card-head"><div className="setting-icon blue"><Gauge size={18} /></div><div><h3>Demo workspace</h3><p>All payments are simulated with seeded INR data.</p></div></div><div className="setting-row"><div><strong>Demo mode</strong><small>Prevents real payment processing</small></div><div className="toggle on"><span /></div></div><div className="setting-row"><div><strong>Seed data</strong><small>24 failed payments across 10 failure types</small></div><StatusBadge tone="success">Loaded</StatusBadge></div><div className="setting-row"><div><strong>Reset demo data</strong><small>Restore seeded payments, rules, messages, and audit history</small></div><button className="secondary-button" onClick={onReset} disabled={resetting}>{resetting ? <RefreshCw className="spin" size={14} /> : <RefreshCw size={14} />} {resetting ? "Resetting..." : "Reset demo"}</button></div><div className="setting-row"><div><strong>Product landing page</strong><small>Review the positioning and core USP</small></div><button className="text-button" onClick={onLanding}>Open landing page <ArrowRight size={14} /></button></div></div><div className="panel settings-card"><div className="settings-card-head"><div className="setting-icon purple"><ShieldCheck size={18} /></div><div><h3>Safety architecture</h3><p>The guardrails that keep decisions explainable.</p></div></div><div className="safety-list"><div><CheckCircle2 size={17} /><span>Rule engine determines the action</span></div><div><CheckCircle2 size={17} /><span>AI receives the already-determined decision</span></div><div><CheckCircle2 size={17} /><span>Audit log records every step</span></div><div><X size={17} /><span>AI cannot approve financial decisions</span></div></div></div></div></div>; }
+function SettingsPage({ userEmail, onSignOut, onLanding, onReset, resetting }: { userEmail: string; onSignOut: () => void; onLanding: () => void; onReset: () => void; resetting: boolean }) { return <div><PageHeader eyebrow="WORKSPACE / SETTINGS" title="Settings" description="Configure the demo workspace and review the safety boundaries." /><div className="settings-grid"><div className="panel settings-card"><div className="settings-card-head"><div className="setting-icon blue"><Gauge size={18} /></div><div><h3>Demo workspace</h3><p>All payments are simulated with seeded INR data.</p></div></div><div className="setting-row"><div><strong>Signed in as</strong><small>{userEmail || "Active session"}</small></div><button className="secondary-button" onClick={onSignOut}><LogOut size={14} /> Sign out</button></div><div className="setting-row"><div><strong>Demo mode</strong><small>Prevents real payment processing</small></div><div className="toggle on"><span /></div></div><div className="setting-row"><div><strong>Seed data</strong><small>24 failed payments across 10 failure types</small></div><StatusBadge tone="success">Loaded</StatusBadge></div><div className="setting-row"><div><strong>Reset demo data</strong><small>Restore seeded payments, rules, messages, and audit history</small></div><button className="secondary-button" onClick={onReset} disabled={resetting}>{resetting ? <RefreshCw className="spin" size={14} /> : <RefreshCw size={14} />} {resetting ? "Resetting..." : "Reset demo"}</button></div><div className="setting-row"><div><strong>Product landing page</strong><small>Review the positioning and core USP</small></div><button className="text-button" onClick={onLanding}>Open landing page <ArrowRight size={14} /></button></div></div><div className="panel settings-card"><div className="settings-card-head"><div className="setting-icon purple"><ShieldCheck size={18} /></div><div><h3>Safety architecture</h3><p>The guardrails that keep decisions explainable.</p></div></div><div className="safety-list"><div><CheckCircle2 size={17} /><span>Rule engine determines the action</span></div><div><CheckCircle2 size={17} /><span>AI receives the already-determined decision</span></div><div><CheckCircle2 size={17} /><span>Audit log records every step</span></div><div><X size={17} /><span>AI cannot approve financial decisions</span></div></div></div></div></div>; }
 
 function PaymentDetail({ payment, rules, audits, timeline, templates, generatedMessage, onBack, onRetry, retrying, onGenerate, generating }: { payment: Payment; rules: Rule[]; audits: Audit[]; timeline: RecoveryAttempt[]; templates: MessageTemplate[]; generatedMessage: string; onBack: () => void; onRetry: () => void; retrying: boolean; onGenerate: (tone: string, language: string, templateId?: string) => void; generating: boolean }) {
   const [tone, setTone] = useState("Professional");

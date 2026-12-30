@@ -98,7 +98,21 @@ describe("RecoverAI deterministic rule engine", () => {
     resetDemoData();
     const payment = createPayment({ customerName: "Rule Test", amount: 900, paymentMethod: "Visa ending 2222", failureCode: "NETWORK_ERROR" });
     updateRule("r-network", { priority: 88, action: "RETRY_LATER" });
-    const ctx = { user: null, req: { protocol: "http", headers: {} }, res: { clearCookie: () => {} } } as unknown as TrpcContext;
+    const ctx = {
+      user: {
+        id: 1,
+        openId: "demo-admin",
+        email: "arjun@recoverai.demo",
+        name: "Arjun Sethi",
+        loginMethod: "password",
+        role: "admin",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        lastSignedIn: new Date(),
+      },
+      req: { protocol: "http", headers: {} },
+      res: { clearCookie: () => {} },
+    } as unknown as TrpcContext;
     const caller = appRouter.createCaller(ctx);
     const analysis = await caller.payments.analyze({ id: payment.id });
     expect(analysis.decision).toMatchObject({ action: "RETRY_LATER", priority: 88 });
