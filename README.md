@@ -56,8 +56,3 @@ pnpm start
 
 Open http://localhost:3000/ (or the port printed by the server).
 
-## Demo pitch
-
-Simulate a failed payment, watch the rule engine classify it in one click, retry it in demo mode, and generate a customer message without allowing AI to change the decision.
-
-The demo includes CSV exports, recovery timelines, audit logs, reusable message templates, analytics, and a Reset Demo Data control.
