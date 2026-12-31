@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addRule, createPayment, createTemplate, evaluateFailure, generateMessage, getAnalytics, getPayment, getRecoveryTimeline, listPayments, listRules, listTemplates, resetDemoData, retryPayment, updateRule } from "./recoverai";
+import { addRule, createPayment, createTemplate, evaluateFailure, generateMessage, getAnalytics, getAudit, getPayment, getRecoveryTimeline, listPayments, listRules, listTemplates, resetDemoData, retryPayment, updateRule } from "./recoverai";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
 
@@ -127,5 +127,70 @@ describe("RecoverAI deterministic rule engine", () => {
     expect(result.success).toBe(false);
     expect(result.payment.status).toBe("FAILED_AGAIN");
     resetDemoData();
+  });
+
+  it("blocks retries for fraud-flagged, non-retryable, and already recovered payments", () => {
+    resetDemoData();
+    const fraud = createPayment({ customerName: "Fraud Case", amount: 5000, paymentMethod: "Visa ending 9999", failureCode: "FRAUD_SUSPECTED" });
+    expect(() => retryPayment(fraud.id)).toThrow(/not allowed/i);
+    expect(getPayment(fraud.id)).toMatchObject({ status: "PENDING", retryCount: 0 });
+
+    const expired = createPayment({ customerName: "Expired Card", amount: 1200, paymentMethod: "Visa ending 8888", failureCode: "CARD_EXPIRED" });
+    expect(() => retryPayment(expired.id)).toThrow(/not allowed/i);
+    expect(getPayment(expired.id)).toMatchObject({ status: "PENDING", retryCount: 0 });
+
+    const net = createPayment({ customerName: "Recovered Once", amount: 2499, paymentMethod: "Visa ending 4242", failureCode: "NETWORK_ERROR" });
+    expect(retryPayment(net.id).success).toBe(true);
+    expect(() => retryPayment(net.id)).toThrow(/already been recovered/i);
+    expect(getPayment(net.id)).toMatchObject({ status: "RECOVERED", retryCount: 1 });
+    resetDemoData();
+  });
+
+  it("writes rule additions and updates to the audit log with aiUsed false", () => {
+    resetDemoData();
+    const rule = addRule({ failureCode: "SOFT_DECLINE", condition: "failure_code == SOFT_DECLINE", category: "Recoverable Later", action: "RETRY_LATER", priority: 65, reason: "Temporary issuer hold.", enabled: true });
+    updateRule(rule.id, { priority: 70, enabled: false });
+    const ruleAudits = getAudit(rule.id);
+    const added = ruleAudits.find(item => item.event === "Decision rule added");
+    const updated = ruleAudits.find(item => item.event === "Decision rule updated");
+    expect(added).toBeDefined();
+    expect(updated).toBeDefined();
+    expect(ruleAudits.every(item => item.aiUsed === false)).toBe(true);
+    expect(updated?.details).toContain("Priority: 65 -> 70");
+    expect(updated?.details).toContain("Enabled: Yes -> No");
+    resetDemoData();
+  });
+
+  it("generates accurate fallback messages for Hindi, Hinglish, and card failure types", async () => {
+    resetDemoData();
+    const net = createPayment({ customerName: "Rahul Kumar", amount: 1500, paymentMethod: "Visa ending 4242", failureCode: "NETWORK_ERROR" });
+    const hindiNet = await generateMessage(net.id, "Professional", "Hindi");
+    expect(hindiNet.message.message).toContain("दोबारा कोशिश");
+    expect(hindiNet.message.message).not.toContain("अपडेट");
+
+    const hinglishNet = await generateMessage(net.id, "Professional", "Hinglish");
+    expect(hinglishNet.message.message.toLowerCase()).toContain("retry");
+    expect(hinglishNet.message.message.toLowerCase()).not.toContain("update");
+
+    const blocked = createPayment({ customerName: "Meera Nair", amount: 2000, paymentMethod: "Visa ending 1212", failureCode: "CARD_BLOCKED" });
+    const enBlocked = await generateMessage(blocked.id, "Professional", "English");
+    expect(enBlocked.message.message.toLowerCase()).toContain("blocked");
+    expect(enBlocked.message.message.toLowerCase()).not.toContain("expired");
+
+    const invalid = createPayment({ customerName: "Kabir Das", amount: 2000, paymentMethod: "Visa ending 3434", failureCode: "INVALID_CARD" });
+    const enInvalid = await generateMessage(invalid.id, "Professional", "English");
+    expect(enInvalid.message.message.toLowerCase()).toContain("invalid");
+    expect(enInvalid.message.message.toLowerCase()).not.toContain("expired");
+    resetDemoData();
+  });
+
+  it("flags the first six trend chart days as sample data and keeps today live", () => {
+    resetDemoData();
+    const trend = getAnalytics().revenueTrend;
+    expect(trend).toHaveLength(7);
+    expect(trend.slice(0, 6).every(point => point.isSample === true)).toBe(true);
+    expect(trend[6]?.isSample).toBe(false);
+    expect(trend[6]?.recovered).toBe(0);
+    expect(trend[6]?.atRisk).toBe(106676);
   });
 });

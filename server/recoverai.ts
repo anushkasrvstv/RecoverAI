@@ -211,13 +211,37 @@ export function updateTemplate(id: string, patch: Partial<Omit<MessageTemplate, 
 export function addRule(input: Omit<RuleDefinition, "id" | "aiUsed">) {
   const rule = { ...input, id: nextUniqueId("r-custom"), aiUsed: false };
   store.rules.push(rule);
+  store.audit.push({
+    id: nextUniqueId("a"),
+    paymentId: rule.id,
+    event: "Decision rule added",
+    details: `Failure: ${rule.failureCode}\nAction: ${rule.action}\nCategory: ${rule.category}\nPriority: ${rule.priority}/100\nEnabled: ${rule.enabled ? "Yes" : "No"}`,
+    aiUsed: false,
+    timestamp: now(),
+  });
   return rule;
 }
 
 export function updateRule(id: string, patch: Partial<RuleDefinition>) {
   const rule = store.rules.find(item => item.id === id);
   if (!rule) return undefined;
+  const changes: string[] = [];
+  if (patch.category !== undefined && patch.category !== rule.category) changes.push(`Category: ${rule.category} -> ${patch.category}`);
+  if (patch.action !== undefined && patch.action !== rule.action) changes.push(`Action: ${rule.action} -> ${patch.action}`);
+  if (patch.priority !== undefined && patch.priority !== rule.priority) changes.push(`Priority: ${rule.priority} -> ${patch.priority}`);
+  if (patch.reason !== undefined && patch.reason !== rule.reason) changes.push(`Reason updated`);
+  if (patch.enabled !== undefined && patch.enabled !== rule.enabled) changes.push(`Enabled: ${rule.enabled ? "Yes" : "No"} -> ${patch.enabled ? "Yes" : "No"}`);
   Object.assign(rule, patch, { aiUsed: false });
+  if (changes.length > 0) {
+    store.audit.push({
+      id: nextUniqueId("a"),
+      paymentId: rule.id,
+      event: "Decision rule updated",
+      details: `Rule: ${rule.failureCode} (${rule.id})\n${changes.join("\n")}`,
+      aiUsed: false,
+      timestamp: now(),
+    });
+  }
   return rule;
 }
 
@@ -244,9 +268,17 @@ export function createPayment(input: { customerName: string; amount: number; pay
   return payment;
 }
 
+const RETRYABLE_ACTIONS = new Set(["RETRY_NOW", "RETRY_LATER"]);
+
 export function retryPayment(id: string) {
   const payment = getPayment(id);
   if (!payment) throw new Error("Payment not found");
+  if (payment.status === "RECOVERED") {
+    throw new Error("Payment has already been recovered and cannot be retried.");
+  }
+  if (!RETRYABLE_ACTIONS.has(payment.recommendedAction)) {
+    throw new Error(`Retry is not allowed for ${payment.recommendedAction} payments.`);
+  }
   payment.retryCount += 1;
   const success = payment.priorityScore >= 90 && payment.retryCount === 1;
   payment.status = success ? "RECOVERED" : "FAILED_AGAIN";
@@ -255,14 +287,98 @@ export function retryPayment(id: string) {
   return { payment: { ...payment }, success };
 }
 
+function failureDetailPhrase(payment: Payment, language: string) {
+  if (language === "Hindi") {
+    switch (payment.failureCode) {
+      case "CARD_EXPIRED": return "आपके खाते से जुड़ा कार्ड समाप्त हो गया है";
+      case "CARD_BLOCKED": return "जारीकर्ता बैंक द्वारा आपका कार्ड ब्लॉक कर दिया गया है";
+      case "INVALID_CARD": return "दिए गए कार्ड की जानकारी अमान्य है";
+      case "INSUFFICIENT_FUNDS": return "खाते में पर्याप्त राशि उपलब्ध नहीं है";
+      case "NETWORK_ERROR": return "अस्थायी नेटवर्क समस्या आ गई थी";
+      case "TIMEOUT": return "भुगतान समय-सीमा समाप्त हो गई";
+      case "GATEWAY_TIMEOUT": return "पेमेंट गेटवे से समय पर प्रतिक्रिया नहीं मिली";
+      case "BANK_DECLINED": return "आपके बैंक ने भुगतान अस्वीकार कर दिया";
+      case "FRAUD_SUSPECTED": return "अतिरिक्त सुरक्षा जांच की आवश्यकता है";
+      default: return payment.failureReason.toLowerCase();
+    }
+  }
+  if (language === "Hinglish") {
+    switch (payment.failureCode) {
+      case "CARD_EXPIRED": return "aapke account se linked card expire ho gaya hai";
+      case "CARD_BLOCKED": return "aapka card bank ne block kar diya hai";
+      case "INVALID_CARD": return "card details invalid hain";
+      case "INSUFFICIENT_FUNDS": return "account mein sufficient funds available nahi the";
+      case "NETWORK_ERROR": return "ek temporary network issue aa gaya tha";
+      case "TIMEOUT": return "payment request time out ho gayi";
+      case "GATEWAY_TIMEOUT": return "payment gateway ne time par respond nahi kiya";
+      case "BANK_DECLINED": return "bank ne payment decline kar diya";
+      case "FRAUD_SUSPECTED": return "additional security review zaroori hai";
+      default: return payment.failureReason.toLowerCase();
+    }
+  }
+  switch (payment.failureCode) {
+    case "CARD_EXPIRED": return "the card linked to your account has expired";
+    case "CARD_BLOCKED": return "your card was blocked by the issuer";
+    case "INVALID_CARD": return "the card details on file are invalid";
+    case "INSUFFICIENT_FUNDS": return "there were insufficient funds available";
+    case "NETWORK_ERROR": return "of a temporary network error";
+    case "TIMEOUT": return "the payment timed out before completion";
+    case "GATEWAY_TIMEOUT": return "the payment gateway did not respond in time";
+    case "BANK_DECLINED": return "your bank declined the payment";
+    case "FRAUD_SUSPECTED": return "an additional security review is required";
+    default: return `of ${payment.failureReason.toLowerCase()}`;
+  }
+}
+
 function fallbackMessage(payment: Payment, tone: string, language: string) {
+  const firstName = payment.customerName.split(" ")[0];
   const amount = `₹${payment.amount.toLocaleString("en-IN")}`;
-  if (language === "Hindi") return `नमस्ते ${payment.customerName.split(" ")[0]}, आपका ${amount} भुगतान पूरा नहीं हो सका क्योंकि ${payment.failureReason.toLowerCase()}। कृपया अपना भुगतान तरीका अपडेट करें ताकि आपकी सेवा जारी रहे।`;
-  if (language === "Hinglish") return `Hi ${payment.customerName.split(" ")[0]}, ${amount} ka payment process nahi ho saka because ${payment.failureReason.toLowerCase()}. Please apna payment method update kar dein so your subscription stays active.`;
-  if (payment.recommendedAction === "RETRY_NOW") return `Hi ${payment.customerName.split(" ")[0]}, we couldn't complete your ${amount} payment because of a temporary ${payment.failureReason.toLowerCase()}. We will retry it automatically shortly.`;
-  if (payment.recommendedAction === "RETRY_LATER") return `Hi ${payment.customerName.split(" ")[0]}, your ${amount} payment needs a little more time because of ${payment.failureReason.toLowerCase()}. We'll retry it later so you don't need to take action right now.`;
-  if (payment.recommendedAction === "HUMAN_REVIEW") return `Hi ${payment.customerName.split(" ")[0]}, we couldn't complete your ${amount} payment due to ${payment.failureReason.toLowerCase()}. Our team is reviewing it and will follow up with you shortly.`;
-  return tone === "Concise" ? `Hi ${payment.customerName.split(" ")[0]}, please update your payment method to complete your ${amount} payment.` : `Hi ${payment.customerName.split(" ")[0]}, we couldn't process your ${amount} payment because the card linked to your account has expired. Please update your payment method to keep your subscription active.`;
+  const reason = failureDetailPhrase(payment, language);
+
+  if (language === "Hindi") {
+    if (payment.recommendedAction === "RETRY_NOW") {
+      return `नमस्ते ${firstName}, ${reason}, इसलिए आपका ${amount} भुगतान पूरा नहीं हो सका। हम इसे जल्द ही अपने आप दोबारा कोशिश करेंगे — आपको कुछ करने की ज़रूरत नहीं है।`;
+    }
+    if (payment.recommendedAction === "RETRY_LATER") {
+      return `नमस्ते ${firstName}, आपका ${amount} भुगतान पूरा नहीं हो सका क्योंकि ${reason}। हम बाद में फिर से कोशिश करेंगे ताकि आपको अभी कोई कदम न उठाना पड़े।`;
+    }
+    if (payment.recommendedAction === "HUMAN_REVIEW") {
+      return `नमस्ते ${firstName}, आपका ${amount} भुगतान पूरा नहीं हो सका क्योंकि ${reason}। हमारी टीम इसकी समीक्षा कर रही है और जल्द ही आपसे संपर्क करेगी।`;
+    }
+    return `नमस्ते ${firstName}, आपका ${amount} भुगतान पूरा नहीं हो सका क्योंकि ${reason}। कृपया अपनी सेवा जारी रखने के लिए अपना भुगतान तरीका अपडेट करें।`;
+  }
+
+  if (language === "Hinglish") {
+    if (payment.recommendedAction === "RETRY_NOW") {
+      return `Hi ${firstName}, ${reason}, isliye aapka ${amount} payment complete nahi ho saka. Hum ise jald hi automatically retry karenge — aapko kuch karne ki zaroorat nahi hai.`;
+    }
+    if (payment.recommendedAction === "RETRY_LATER") {
+      return `Hi ${firstName}, aapka ${amount} payment process nahi ho saka kyunki ${reason}. Hum baad mein retry karenge so you don't need to take action right now.`;
+    }
+    if (payment.recommendedAction === "HUMAN_REVIEW") {
+      return `Hi ${firstName}, aapka ${amount} payment complete nahi ho saka kyunki ${reason}. Hamari team isey review kar rahi hai and will follow up shortly.`;
+    }
+    return `Hi ${firstName}, aapka ${amount} payment process nahi ho saka kyunki ${reason}. Please apna payment method update kar dein so your subscription stays active.`;
+  }
+
+  if (payment.recommendedAction === "RETRY_NOW") {
+    return tone === "Concise"
+      ? `Hi ${firstName}, your ${amount} payment hit a temporary issue (${payment.failureReason.toLowerCase()}). We'll retry automatically shortly.`
+      : `Hi ${firstName}, we couldn't complete your ${amount} payment because ${reason}. We'll retry it automatically shortly — no action is needed from you.`;
+  }
+  if (payment.recommendedAction === "RETRY_LATER") {
+    return tone === "Concise"
+      ? `Hi ${firstName}, we'll retry your ${amount} payment later due to ${payment.failureReason.toLowerCase()}.`
+      : `Hi ${firstName}, your ${amount} payment needs a little more time because ${reason}. We'll retry it later so you don't need to take action right now.`;
+  }
+  if (payment.recommendedAction === "HUMAN_REVIEW") {
+    return tone === "Concise"
+      ? `Hi ${firstName}, our team is reviewing your ${amount} payment after ${payment.failureReason.toLowerCase()}.`
+      : `Hi ${firstName}, we couldn't complete your ${amount} payment because ${reason}. Our team is reviewing it and will follow up with you shortly.`;
+  }
+  return tone === "Concise"
+    ? `Hi ${firstName}, please update your payment method to complete your ${amount} payment (${payment.failureReason.toLowerCase()}).`
+    : `Hi ${firstName}, we couldn't process your ${amount} payment because ${reason}. Please update your payment method to keep your subscription active.`;
 }
 
 export async function generateMessage(id: string, tone: string, language: string, templateId?: string) {
@@ -328,8 +444,13 @@ export function getAnalytics() {
       { name: "Failed again", value: payments.filter(p => p.status === "FAILED_AGAIN").length },
     ],
     // Only the final (today) point reflects the live simulation state; the first 6 points are
-    // fixed illustrative history, matched with real dates so the axis never looks broken.
-    revenueTrend: trendDays.map((day, index) => ({ day, recovered: index === 6 ? recovered : trendValues[index], atRisk: index === 6 ? atRisk : trendAtRiskValues[index] })),
+    // fixed illustrative history, explicitly flagged with isSample so the UI labels them honestly.
+    revenueTrend: trendDays.map((day, index) => ({
+      day,
+      recovered: index === 6 ? recovered : trendValues[index],
+      atRisk: index === 6 ? atRisk : trendAtRiskValues[index],
+      isSample: index < 6,
+    })),
   };
 }
 

@@ -121,7 +121,18 @@ export const appRouter = router({
       .mutation(({ input }) => createPayment(input)),
     retry: protectedProcedure
       .input(z.object({ id: z.string() }))
-      .mutation(({ input }) => retryPayment(input.id)),
+      .mutation(({ input }) => {
+        try {
+          return retryPayment(input.id);
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : "Could not retry payment";
+          throw new TRPCError({
+            code: message === "Payment not found" ? "NOT_FOUND" : "BAD_REQUEST",
+            message,
+          });
+        }
+      }),
     audit: protectedProcedure
       .input(z.object({ id: z.string() }).optional())
       .query(({ input }) => getAudit(input?.id)),
